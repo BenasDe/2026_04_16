@@ -1,0 +1,271 @@
+diff --git a/README.md b/README.md
+index 6da478ead909e2d7b7734c5bbc1dd55374d58b29..71b4df50d97c40d22e4c5d8d9771af83f24f0fcf 100644
+--- a/README.md
++++ b/README.md
+@@ -79,2 +79,15 @@ changing the selected drink does not rewrite or delete existing scores.
+ 
++Leaderboard score fields are rendered as text, including values read from
++Firebase and the local cache. Run the rendering security checks with:
++
++```bash
++node --test tests/leaderboard.test.cjs
++```
++
++These checks reject HTML-parsing APIs and verify that hostile names, times,
++dates, and all supported fuel fields remain literal text in LT/EN and both
++drink themes. They also cover loading/empty states, repeat renders, ranking,
++and styling. All score data and network responses used by the tests are local
++fixtures; the tests do not read from or write to the live Firebase database.
++
+ ## Regression checks
+diff --git a/src/leaderboard.js b/src/leaderboard.js
+index 8b01d4c7911e59a3ccc3108996c06286a16487bc..5680f0ddb992e37400a1c1767e8eb0f64c715b27 100644
+--- a/src/leaderboard.js
++++ b/src/leaderboard.js
+@@ -94,2 +94,21 @@ window.createLeaderboard = function (formatStopwatch) {
+ 
++  function appendTextCell(row, text, style = {}) {
++    const td = document.createElement('td');
++    // Scores may come from Firebase or an old local cache. Always render them
++    // as text, including formatted times, dates and translated fuel counts.
++    td.textContent = text ?? '';
++    Object.assign(td.style, style);
++    row.appendChild(td);
++    return td;
++  }
++
++  function appendMessageCell(row, message, style) {
++    const td = appendTextCell(row, message, {
++      textAlign: 'center',
++      fontFamily: "'Fira Code', monospace",
++      ...style
++    });
++    td.colSpan = 5;
++  }
++
+   async function renderLeaderboard() {
+@@ -99,12 +118,9 @@ window.createLeaderboard = function (formatStopwatch) {
+     const connectingMsg = window.i18n ? window.i18n.t('lb_connecting') : 'Connecting to leaderboard...';
+-    tbody.innerHTML = `
+-      <tr>
+-        <td colspan="5" style="text-align: center; color: #888888; padding: 22px 12px; font-family: 'Fira Code', monospace;">
+-          ${connectingMsg}
+-        </td>
+-      </tr>
+-    `;
++    const loadingRow = document.createElement('tr');
++    appendMessageCell(loadingRow, connectingMsg, { color: '#888888', padding: '22px 12px' });
++    tbody.textContent = '';
++    tbody.appendChild(loadingRow);
+ 
+     const records = await getLeaderboard();
+-    tbody.innerHTML = '';
++    tbody.textContent = '';
+ 
+@@ -115,7 +131,5 @@ window.createLeaderboard = function (formatStopwatch) {
+       const tr = document.createElement('tr');
+-      tr.innerHTML = `
+-        <td colspan="5" style="text-align: center; color: #777777; padding: 28px 12px; font-style: italic; font-family: 'Fira Code', monospace;">
+-          ${emptyMsg}
+-        </td>
+-      `;
++      appendMessageCell(tr, emptyMsg, {
++        color: '#777777', padding: '28px 12px', fontStyle: 'italic'
++      });
+       tbody.appendChild(tr);
+@@ -128,9 +142,10 @@ window.createLeaderboard = function (formatStopwatch) {
+       const fuelText = window.i18n ? window.i18n.t('lb_fuel_units', { count: fuel }) : `${fuel} fuel units`;
+-      tr.innerHTML = `
+-        <td style="font-weight:700; color:${idx === 0 ? '#facc15' : idx === 1 ? '#e2e8f0' : idx === 2 ? '#b45309' : '#ffffff'};">#${idx + 1}</td>
+-        <td style="font-weight:600; color:#ffffff;">${rec.name}</td>
+-        <td style="font-family:'Fira Code'; font-weight:700;">${rec.timeFormatted}</td>
+-        <td>${fuelText}</td>
+-        <td style="color:#777777;">${rec.date || '-'}</td>
+-      `;
++      appendTextCell(tr, `#${idx + 1}`, {
++        fontWeight: '700',
++        color: idx === 0 ? '#facc15' : idx === 1 ? '#e2e8f0' : idx === 2 ? '#b45309' : '#ffffff'
++      });
++      appendTextCell(tr, rec.name, { fontWeight: '600', color: '#ffffff' });
++      appendTextCell(tr, rec.timeFormatted, { fontFamily: "'Fira Code'", fontWeight: '700' });
++      appendTextCell(tr, fuelText);
++      appendTextCell(tr, rec.date || '-', { color: '#777777' });
+       tbody.appendChild(tr);
+diff --git a/tests/fuel.test.cjs b/tests/fuel.test.cjs
+index 22fb82d7479f59aa4ecf497e6d759f9179daacd1..88e557045e558539f51b42229ba1e8705176d1d6 100644
+--- a/tests/fuel.test.cjs
++++ b/tests/fuel.test.cjs
+@@ -128,3 +128,3 @@ for(const fuelType of ['espresso','redbull'])for(const language of ['lt','en'])
+     const rows=game.byId.get('leaderboard-body').children;
+-    assert(rows[0].innerHTML.includes(`4 ${units}`));assert(rows[3].innerHTML.includes(`0 ${units}`));
++    assert.equal(rows[0].children[3].textContent,`4 ${units}`);assert.equal(rows[3].children[3].textContent,`0 ${units}`);
+     let request;
+diff --git a/tests/helpers/game-harness.cjs b/tests/helpers/game-harness.cjs
+index 01858225efc402f17708827dbd545ea389edff05..5c79e59ec11d625af92c43e1b0a53bd768196805 100644
+--- a/tests/helpers/game-harness.cjs
++++ b/tests/helpers/game-harness.cjs
+@@ -48,3 +48,3 @@ function createGame({fuelType, language='lt', seed=1}={}) {
+     get innerText() { return this.text||''; }
+-    set textContent(value) { this.innerText=value; }
++    set textContent(value) { this.innerText=value??'';this.html='';this.children=[]; }
+     get textContent() { return this.innerText; }
+diff --git a/tests/leaderboard.test.cjs b/tests/leaderboard.test.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..43df824de92a4f4d40e8be5040baff4859bb6338
+--- /dev/null
++++ b/tests/leaderboard.test.cjs
+@@ -0,0 +1,154 @@
++const assert = require('node:assert/strict');
++const test = require('node:test');
++const { createGame } = require('./helpers/game-harness.cjs');
++
++const STORAGE_KEY = 'pyspark_survivor_leaderboard';
++
++// These tests deliberately reject HTML-parsing APIs. The harness does not
++// execute injected scripts, so checking that a payload did not run is not enough.
++function protectLeaderboardDOM(game) {
++  const rejectHTML = () => { throw new Error('Leaderboard must not parse HTML'); };
++  const protect = element => {
++    for (const property of ['innerHTML', 'outerHTML']) {
++      Object.defineProperty(element, property, { set: rejectHTML });
++    }
++    element.insertAdjacentHTML = rejectHTML;
++    return element;
++  };
++  const document = game.context.document;
++  const createElement = document.createElement;
++  document.createElement = tag => protect(createElement(tag));
++  return protect(game.byId.get('leaderboard-body'));
++}
++
++function assertTextRow(row, expected) {
++  assert.equal(row.tagName, 'TR');
++  assert.deepEqual(row.children.map(cell => cell.textContent), expected);
++  for (const cell of row.children) {
++    assert.equal(cell.tagName, 'TD');
++    assert.equal(cell.children.length, 0, 'a score field must not create elements');
++  }
++}
++
++const hostileRecords = [
++  {
++    name: '<img src=x onerror="alert(1)">',
++    timeMs: 1000,
++    timeFormatted: '<svg onload="alert(2)"></svg>',
++    fuel: '<img src=x onerror="alert(3)">',
++    date: '</td></tr><script>alert(4)</script><tr><td>'
++  },
++  {
++    name: 'Ąžuolas & <b>friends</b> "quoted"',
++    timeMs: 2000,
++    timeFormatted: '00:02.00',
++    espresso: '<svg onload="alert(5)"></svg>',
++    redBulls: 99,
++    date: '&lt;img src=x onerror=alert(6)&gt;'
++  },
++  {
++    name: 'LEGACY', timeMs: 3000, timeFormatted: '00:03.00',
++    redBulls: '</td><img src=x onerror="alert(7)"><td>', date: ''
++  }
++];
++
++for (const source of ['Firebase', 'local cache']) {
++  for (const language of ['en', 'lt']) {
++    for (const fuelType of ['espresso', 'redbull']) {
++      test(`${source}, ${language}, ${fuelType}: every score field stays literal text`, async () => {
++        const game = createGame({ language, fuelType });
++        const body = protectLeaderboardDOM(game);
++        const data = JSON.parse(JSON.stringify(hostileRecords));
++        if (source === 'Firebase') {
++          game.context.fetch = async () => ({ ok: true, json: async () => ({ ...data }) });
++        } else {
++          game.storage.set(STORAGE_KEY, JSON.stringify(data));
++          game.context.fetch = async () => { throw new Error('offline'); };
++        }
++        const leaderboard = game.context.createLeaderboard(game.context.Utils.formatStopwatch);
++        await leaderboard.renderLeaderboard();
++
++        const checkRows = () => {
++          assert.equal(body.children.length, data.length);
++          data.forEach((record, index) => {
++            const fuel = record.fuel ?? record.espresso ?? record.redBulls ?? 0;
++            assertTextRow(body.children[index], [
++              `#${index + 1}`, record.name, record.timeFormatted,
++              game.context.i18n.t('lb_fuel_units', { count: fuel }), record.date || '-'
++            ]);
++          });
++        };
++        checkRows();
++        // A later offline render must also be safe, including records cached
++        // by a successful cloud read, and must replace rather than append rows.
++        game.context.fetch = async () => { throw new Error('offline'); };
++        await leaderboard.renderLeaderboard();
++        checkRows();
++      });
++    }
++  }
++}
++
++test('score rendering stays safe when translations are unavailable', async () => {
++  const game = createGame();
++  game.context.i18n = undefined;
++  const body = protectLeaderboardDOM(game);
++  const record = hostileRecords[0];
++  game.context.fetch = async () => ({ ok: true, json: async () => ({ record }) });
++  await game.context.createLeaderboard(game.context.Utils.formatStopwatch).renderLeaderboard();
++  assertTextRow(body.children[0], [
++    '#1', record.name, record.timeFormatted, `${record.fuel} fuel units`, record.date
++  ]);
++});
++
++for (const translated of [true, false]) {
++  test(`loading and empty states use one styled text cell (${translated ? 'localized' : 'fallback'})`, async () => {
++    const game = createGame();
++    const messages = {
++      lb_connecting: 'Connecting <img src=x onerror="alert(1)"> & waiting',
++      lb_empty: 'Empty <svg onload="alert(2)"></svg>'
++    };
++    game.context.i18n = translated ? { t: key => messages[key], onLanguageChange() {} } : undefined;
++    const body = protectLeaderboardDOM(game);
++    let resolveFetch;
++    game.context.fetch = () => new Promise(resolve => { resolveFetch = resolve; });
++    const rendering = game.context.createLeaderboard(game.context.Utils.formatStopwatch).renderLeaderboard();
++    assert.equal(body.children.length, 1);
++    assertTextRow(body.children[0], [translated ? messages.lb_connecting : 'Connecting to leaderboard...']);
++    assert.equal(body.children[0].children[0].colSpan, 5);
++    assert.equal(body.children[0].children[0].style.padding, '22px 12px');
++
++    resolveFetch({ ok: true, json: async () => null });
++    await rendering;
++    assert.equal(body.children.length, 1);
++    const emptyRow = body.children[0];
++    if (translated) assertTextRow(emptyRow, [messages.lb_empty]);
++    else assert.match(emptyRow.children[0].textContent, /^No completed pipeline runs yet\./);
++    assert.equal(emptyRow.children[0].colSpan, 5);
++    assert.equal(emptyRow.children[0].style.fontStyle, 'italic');
++    assert.equal(emptyRow.children[0].style.padding, '28px 12px');
++  });
++}
++
++test('normal scores retain top-25 ordering, medal colors, zero fuel and date fallback', async () => {
++  const game = createGame({ language: 'en', fuelType: 'espresso' });
++  const body = protectLeaderboardDOM(game);
++  const records = Array.from({ length: 30 }, (_, index) => ({
++    name: `ENGINEER_${index}`, timeMs: 1000 + Math.floor(index / 2),
++    timeFormatted: '00:01.00', espresso: index % 2, redBulls: 99
++  }));
++  game.context.fetch = async () => ({ ok: true, json: async () => ({ ...records.reverse() }) });
++  await game.context.createLeaderboard(game.context.Utils.formatStopwatch).renderLeaderboard();
++  const expected = records.slice().sort((a, b) => a.timeMs - b.timeMs || b.espresso - a.espresso).slice(0, 25);
++  assert.equal(body.children.length, 25);
++  expected.forEach((record, index) => {
++    assertTextRow(body.children[index], [
++      `#${index + 1}`, record.name, record.timeFormatted,
++      game.context.i18n.t('lb_fuel_units', { count: record.espresso }), '-'
++    ]);
++  });
++  assert.deepEqual(body.children.slice(0, 4).map(row => row.children[0].style.color),
++    ['#facc15', '#e2e8f0', '#b45309', '#ffffff']);
++  assert.equal(body.children[0].children[1].style.fontWeight, '600');
++  assert.equal(body.children[0].children[2].style.fontFamily, "'Fira Code'");
++});
