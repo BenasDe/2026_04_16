@@ -2,8 +2,6 @@ window.createLeaderboard = function (formatStopwatch) {
   const FIREBASE_DB_URL = "https://pyspark-survivor-default-rtdb.europe-west1.firebasedatabase.app".replace(/\/+$/, '');
   const LEADERBOARD_KEY = 'pyspark_survivor_leaderboard';
 
-  // Compatibility boundary: preserve the historical payload for older clients
-  // and existing Firebase rules. Gameplay and rendering use neutral fuel units.
   const getFuel = (record) => record.fuel ?? record.espresso ?? record.redBulls ?? 0;
   const storedFuelFields = (fuel) => ({ espresso: fuel, redBulls: fuel });
 
@@ -20,9 +18,7 @@ window.createLeaderboard = function (formatStopwatch) {
               return getFuel(b) - getFuel(a);
             });
             const trimmed = list.slice(0, 25);
-            try {
-              localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(trimmed));
-            } catch (e) {}
+            try { localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(trimmed)); } catch (e) {}
             return trimmed;
           }
           return [];
@@ -36,9 +32,7 @@ window.createLeaderboard = function (formatStopwatch) {
       const raw = localStorage.getItem(LEADERBOARD_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch (err) {
       console.error('Failed to parse local leaderboard', err);
@@ -49,7 +43,6 @@ window.createLeaderboard = function (formatStopwatch) {
   async function saveLeaderboardRecord(name, timeMs, fuel) {
     const timeFormatted = formatStopwatch(timeMs);
     const dateStr = new Date().toISOString().split('T')[0];
-
     const record = {
       name: (name || 'ANON_DE').trim().toUpperCase().substring(0, 15),
       timeMs,
@@ -70,9 +63,7 @@ window.createLeaderboard = function (formatStopwatch) {
       return getFuel(b) - getFuel(a);
     });
     localList = localList.slice(0, 25);
-    try {
-      localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(localList));
-    } catch (e) {}
+    try { localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(localList)); } catch (e) {}
 
     if (FIREBASE_DB_URL) {
       try {
@@ -81,9 +72,7 @@ window.createLeaderboard = function (formatStopwatch) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(record)
         });
-        if (!response.ok) {
-          console.error('Firebase response error:', response.status, await response.text());
-        }
+        if (!response.ok) console.error('Firebase response error:', response.status, await response.text());
       } catch (err) {
         console.error('Failed to publish score to Firebase Cloud', err);
       }
@@ -92,32 +81,46 @@ window.createLeaderboard = function (formatStopwatch) {
     return localList;
   }
 
+  function appendTextCell(row, text, style = {}) {
+    const td = document.createElement('td');
+    // Scores may come from Firebase or an old local cache. Always render them
+    // as text, including formatted times, dates and translated fuel counts.
+    td.textContent = text ?? '';
+    Object.assign(td.style, style);
+    row.appendChild(td);
+    return td;
+  }
+
+  function appendMessageCell(row, message, style) {
+    const td = appendTextCell(row, message, {
+      textAlign: 'center',
+      fontFamily: "'Fira Code', monospace",
+      ...style
+    });
+    td.colSpan = 5;
+  }
+
   async function renderLeaderboard() {
     const tbody = document.getElementById('leaderboard-body');
     if (!tbody) return;
 
     const connectingMsg = window.i18n ? window.i18n.t('lb_connecting') : 'Connecting to leaderboard...';
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="5" style="text-align: center; color: #888888; padding: 22px 12px; font-family: 'Fira Code', monospace;">
-          ${connectingMsg}
-        </td>
-      </tr>
-    `;
+    const loadingRow = document.createElement('tr');
+    appendMessageCell(loadingRow, connectingMsg, { color: '#888888', padding: '22px 12px' });
+    tbody.textContent = '';
+    tbody.appendChild(loadingRow);
 
     const records = await getLeaderboard();
-    tbody.innerHTML = '';
+    tbody.textContent = '';
 
     if (records.length === 0) {
       const emptyMsg = window.i18n
         ? window.i18n.t('lb_empty')
         : 'No completed pipeline runs yet. Deploy every level in the campaign to claim #1.';
       const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td colspan="5" style="text-align: center; color: #777777; padding: 28px 12px; font-style: italic; font-family: 'Fira Code', monospace;">
-          ${emptyMsg}
-        </td>
-      `;
+      appendMessageCell(tr, emptyMsg, {
+        color: '#777777', padding: '28px 12px', fontStyle: 'italic'
+      });
       tbody.appendChild(tr);
       return;
     }
@@ -126,13 +129,14 @@ window.createLeaderboard = function (formatStopwatch) {
       const tr = document.createElement('tr');
       const fuel = getFuel(rec);
       const fuelText = window.i18n ? window.i18n.t('lb_fuel_units', { count: fuel }) : `${fuel} fuel units`;
-      tr.innerHTML = `
-        <td style="font-weight:700; color:${idx === 0 ? '#facc15' : idx === 1 ? '#e2e8f0' : idx === 2 ? '#b45309' : '#ffffff'};">#${idx + 1}</td>
-        <td style="font-weight:600; color:#ffffff;">${rec.name}</td>
-        <td style="font-family:'Fira Code'; font-weight:700;">${rec.timeFormatted}</td>
-        <td>${fuelText}</td>
-        <td style="color:#777777;">${rec.date || '-'}</td>
-      `;
+      appendTextCell(tr, `#${idx + 1}`, {
+        fontWeight: '700',
+        color: idx === 0 ? '#facc15' : idx === 1 ? '#e2e8f0' : idx === 2 ? '#b45309' : '#ffffff'
+      });
+      appendTextCell(tr, rec.name, { fontWeight: '600', color: '#ffffff' });
+      appendTextCell(tr, rec.timeFormatted, { fontFamily: "'Fira Code'", fontWeight: '700' });
+      appendTextCell(tr, fuelText);
+      appendTextCell(tr, rec.date || '-', { color: '#777777' });
       tbody.appendChild(tr);
     });
   }
@@ -156,9 +160,7 @@ window.createLeaderboard = function (formatStopwatch) {
   if (window.i18n) {
     window.i18n.onLanguageChange(() => {
       const modal = document.getElementById('leaderboard-modal');
-      if (modal && modal.style.display === 'flex') {
-        renderLeaderboard();
-      }
+      if (modal && modal.style.display === 'flex') renderLeaderboard();
     });
   }
 

@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '../..');
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-const scripts = [...html.matchAll(/<script src="(src\/[^"]+)"/g)].map(m => m[1]);
+const scripts = [...html.matchAll(/<script src="(src\/[^\"]+)"/g)].map(m => m[1]);
 
 function makeThreeDouble() {
   class Vector {
@@ -41,12 +41,12 @@ function createGame({fuelType, language='lt', seed=1, prepareContent}={}) {
   const storage=new Map([['pyspark_survivor_lang',language]]), sounds=[], canvasText=[], delays=[];
   let now=1000000, timerId=1;
   class Element {
-    constructor(tag, attrs={}) { this.tagName=tag.toUpperCase();this.attrs=attrs;this.id=attrs.id;this.style={};this.children=[];this.listeners={};this.disabled='disabled' in attrs;this.className=attrs.class||'';this.value=attrs.value||'';this.classList={add(){},remove(){}}; }
+    constructor(tag, attrs={}) { this.tagName=tag.toUpperCase();this.attrs=attrs;this.id=attrs.id;this.style={};this.children=[];this.listeners={};this.disabled='disabled' in attrs;this.className=[...]
     set innerHTML(value) { this.html=String(value);this.children=[]; }
     get innerHTML() { return this.html||''; }
     set innerText(value) { this.text=String(value); }
     get innerText() { return this.text||''; }
-    set textContent(value) { this.innerText=value; }
+    set textContent(value) { this.innerText=value??'';this.html='';this.children=[]; }
     get textContent() { return this.innerText; }
     appendChild(el) { this.children.push(el);return el; }
     getAttribute(name) { return this.attrs[name]??null; }
@@ -82,13 +82,11 @@ function createGame({fuelType, language='lt', seed=1, prepareContent}={}) {
   for(const file of scripts) {
     let source=fs.readFileSync(path.join(ROOT,file),'utf8');
     if(file==='src/data.js' && prepareContent) {
-      // Prepare fixtures before the real startup validator sees the pack.
       const validate=context.GameContent.validate;
       context.GameContent={...context.GameContent,validate:pack=>{prepareContent(pack);return validate(pack);}};
     }
     if(file==='src/config.js' && fuelType!==undefined)source=source.replace(/fuelType:\s*'[^']*'/,`fuelType: ${JSON.stringify(fuelType)}`);
     if(file==='src/main.js') {
-      // Real board, controls, UI, staging, timer and pipeline; only drawing/audio are stubbed.
       context.GameEngine=class {
         constructor(){this.board=new context.GameBoard(new THREE.Scene(),2.4);}
         buildBoard(...args){return this.board.buildBoard(...args);}
